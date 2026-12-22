@@ -1,0 +1,246 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace DesktopTimeTracker
+{
+    internal static class Checks
+    {
+        [STAThread]
+        private static int Main(string[] args)
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            string path = Path.Combine(Path.GetTempPath(), "DesktopTimeTracker-check-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(path);
+            try
+            {
+                if (args.Length > 0 && args[0] == "--memory")
+                {
+                    using (var tracker = new Tracker(true, path))
+                    using (var stop = new System.Windows.Forms.Timer { Interval = 25000 })
+                    {
+                        stop.Tick += delegate { tracker.ExitThread(); };
+                        stop.Start();
+                        Application.Run(tracker);
+                    }
+                }
+                else
+                {
+                    CheckClock(path);
+                    if (args.Contains("--integration"))
+                        CheckWindows(Path.Combine(path, "windows"));
+                    if (args.Contains("--capture"))
+                        CaptureDashboard(Path.Combine(path, "demo"), args.Contains("--month") ? 30 : 1);
+                }
+                return 0;
+            }
+            catch (Exception exception)
+            {
+                Console.Error.WriteLine(exception);
+                return 1;
+            }
+            finally
+            {
+                Directory.Delete(path, true);
+            }
+        }
+
+        private static void CheckClock(string path)
+        {
+            var history = new History(path);
+            var clock = new ActivityClock();
+            var game = new AppIdentity("game", "Game");
+            var discord = new AppIdentity("discord", "Discord");
+            var start = new DateTime(2026, 6, 18, 10, 0, 0, DateTimeKind.Utc);
+            Require(clock.Observe(game, start) == null, "first observation does not create a visit");
+            history.Append(clock.Checkpoint(start.AddMinutes(30)));
+            history.Append(clock.Observe(discord, start.AddMinutes(40)));
+            history.Append(clock.Observe(game, start.AddMinutes(45)));
+            history.Append(clock.Observe(null, start.AddMinutes(65)));
+            Require(clock.Snapshot(start.AddMinutes(75)) == null, "paused time is omitted");
+
+            var reload = new History(path);
+            var visits = reload.Read(start, start.AddHours(2), null);
+            Require(visits.Count == 3, "continued checkpoints join without joining separate visits");
+            Require(Total(visits, game) == 60 * 60, "game shows 60 minutes");
+            Require(Total(visits, discord) == 5 * 60, "Discord shows 5 minutes");
+            Require(reload.Read(start.AddMinutes(35), start.AddMinutes(50), null).Count == 3,
+                "selected range includes visits that cross its boundaries");
+
+            DateTime midnight = start.Date.AddDays(1);
+            history.Append(new Visit(game, midnight.AddSeconds(-10), midnight.AddSeconds(10)));
+            File.AppendAllText(Path.Combine(path, midnight.AddDays(-1).ToString("yyyy-MM-dd") + ".tsv"), "partial");
+            history.Append(new Visit(game, midnight, midnight.AddSeconds(1)));
+            Require(Total(reload.Read(midnight, midnight.AddDays(1), null), game) == 11,
+                "UTC midnight and interrupted rows");
+            Console.WriteLine("PASS totals, separate visits, pause, reload, midnight, and interrupted records");
+        }
+
+        private static double Total(IEnumerable<Visit> visits, AppIdentity app)
+        {
+            return visits.Where(visit => visit.App.Key == app.Key).Sum(visit => (visit.End - visit.Start).TotalSeconds);
+        }
+
+        private static void CheckWindows(string path)
+        {
+            string folder = AppDomain.CurrentDomain.BaseDirectory;
+            using (var first = Process.Start(Path.Combine(folder, "ProbeA.exe")))
+            using (var second = Process.Start(Path.Combine(folder, "ProbeB.exe")))
+            {
+                try
+                {
+                    IntPtr a = WaitForWindow(first);
+                    IntPtr b = WaitForWindow(second);
+                    var windows = new WindowsActivity();
+                    var firstApp = windows.Identify(a);
+                    var secondApp = windows.Identify(b);
+                    Require(firstApp != null && secondApp != null && firstApp.Key != secondApp.Key, "identify both Windows apps");
+                    IntPtr foreground = a;
+                    DateTime start = DateTime.UtcNow;
+                    DateTime lockedAt;
+                    DateTime unlockedAt;
+                    using (var tracker = new Tracker(true, path, delegate { return foreground; }))
+                    {
+                        Pump(825);
+                        foreground = b;
+                        SendMessage(b, 0x8002, IntPtr.Zero, IntPtr.Zero);
+                        Pump(640);
+                        foreground = a;
+                        SendMessage(a, 0x8002, IntPtr.Zero, IntPtr.Zero);
+                        Pump(790);
+
+                        IntPtr window = FindWindow(null, "DesktopTimeTracker.BackgroundWindow");
+                        Require(window != IntPtr.Zero, "tracking window created");
+                        SendMessage(window, 0x02b1, new IntPtr(7), IntPtr.Zero);
+                        lockedAt = DateTime.UtcNow;
+                        Pump(1350);
+                        unlockedAt = DateTime.UtcNow;
+                        SendMessage(window, 0x02b1, new IntPtr(8), IntPtr.Zero);
+                        Pump(625);
+                        SendMessage(window, 0x0011, IntPtr.Zero, IntPtr.Zero);
+                    }
+
+                    var visits = new History(Path.Combine(path, "history")).Read(start, DateTime.UtcNow, null);
+                    double firstTime = Total(visits, firstApp);
+                    double secondTime = Total(visits, secondApp);
+                    Require(visits.Count(visit => visit.App.Key == firstApp.Key) >= 3, "two switches and a lock separate app A visits");
+                    Require(firstTime >= 1.0 && firstTime < 2.8, "app A measured time across its visits");
+                    Require(!visits.Any(visit => visit.Start < unlockedAt && visit.End > lockedAt),
+                        "nothing recorded during the simulated lock");
+                    Require(secondTime >= 0.45 && secondTime < 1.1, "quick app B visit captured below the sampling interval");
+                    Console.WriteLine("PASS Windows foreground hook and lock message ({0:F2}s app A, {1:F2}s app B)",
+                        firstTime, secondTime);
+                }
+                finally
+                {
+                    first.CloseMainWindow();
+                    second.CloseMainWindow();
+                }
+            }
+        }
+
+        private static void CaptureDashboard(string path, int days)
+        {
+            var history = new History(path);
+            var samples = new[] {
+                new AppIdentity("game", "Hades II"), new AppIdentity("edge", "Microsoft Edge"),
+                new AppIdentity("editor", "Visual Studio Code"), new AppIdentity("discord", "Discord"),
+                new AppIdentity("explorer", "File Explorer")
+            };
+            DateTime today = DateTime.Today;
+            int[,] durations = {
+                { 42, 54, 91, 0, 13 }, { 65, 50, 80, 35, 5 }, { 72, 35, 95, 25, 10 },
+                { 45, 35, 43, 20, 10 }, { 96, 73, 108, 52, 15 }, { 0, 36, 52, 20, 6 },
+                { 45, 57, 23, 13, 8 }
+            };
+            for (int day = 0; day < 7; day++)
+            {
+                DateTime local = today.AddDays(day - 6).AddHours(10).AddMinutes(12 + day);
+                for (int index = 0; index < samples.Length; index++)
+                {
+                    int minutes = durations[day, index];
+                    if (minutes == 0)
+                        continue;
+                    DateTime from = local.ToUniversalTime();
+                    history.Append(new Visit(samples[index], from, from.AddMinutes(minutes)));
+                    local = local.AddMinutes(minutes + 12);
+                }
+            }
+
+            var ranges = new List<Tuple<DateTime, DateTime>>();
+            using (var dashboard = new Dashboard(
+                delegate(DateTime from, DateTime to)
+                {
+                    ranges.Add(Tuple.Create(from, to));
+                    return history.Read(from, to, null);
+                },
+                delegate { return "Tracking"; }, delegate { return false; }, delegate { },
+                path, 0, delegate { }, delegate { return false; }, delegate { }))
+            {
+                dashboard.Show();
+                foreach (int count in new[] { 1, 7, 30 })
+                {
+                    dashboard.SelectRange(count);
+                    var range = ranges[ranges.Count - 1];
+                    Require(range.Item1.ToLocalTime() == today.AddDays(1 - count) &&
+                        range.Item2.ToLocalTime() == today.AddDays(1), "correct dashboard date range: " + count);
+                }
+                Console.WriteLine("PASS Today, Last 7 days, and Last 30 days range boundaries");
+                dashboard.SelectRange(days);
+                Pump(350);
+                using (Graphics display = dashboard.CreateGraphics())
+                using (var image = new Bitmap(dashboard.Width, dashboard.Height))
+                {
+                    image.SetResolution(display.DpiX, display.DpiY);
+                    dashboard.DrawToBitmap(image, new Rectangle(Point.Empty, image.Size));
+                    image.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "dashboard.png"), ImageFormat.Png);
+                    Console.WriteLine("Captured dashboard at {0} × {1}, {2} DPI", image.Width, image.Height, display.DpiX);
+                }
+            }
+        }
+
+        private static IntPtr WaitForWindow(Process process)
+        {
+            var timeout = Stopwatch.StartNew();
+            while (timeout.ElapsedMilliseconds < 5000)
+            {
+                process.Refresh();
+                if (process.MainWindowHandle != IntPtr.Zero)
+                    return process.MainWindowHandle;
+                Pump(30);
+            }
+            throw new InvalidOperationException("The foreground test window did not open.");
+        }
+
+        private static void Pump(int milliseconds)
+        {
+            var timeout = Stopwatch.StartNew();
+            do
+            {
+                Application.DoEvents();
+                Thread.Sleep(8);
+            }
+            while (timeout.ElapsedMilliseconds < milliseconds);
+        }
+
+        private static void Require(bool condition, string check)
+        {
+            if (!condition)
+                throw new InvalidOperationException("Failed check: " + check);
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr FindWindow(string className, string window);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
+    }
+}
