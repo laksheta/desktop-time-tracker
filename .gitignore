@@ -1,0 +1,16 @@
+# Local configuration
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Build and test output
+/build/
+/app/bin/
+/app/obj/
+*.user
+
+# Files created by the operating system
+.DS_Store
+Thumbs.db
+Desktop.ini
