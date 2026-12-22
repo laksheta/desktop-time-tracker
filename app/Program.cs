@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -43,6 +44,12 @@ namespace DesktopTimeTracker
                 }
             }
         }
+    }
+
+    internal static class AppIcon
+    {
+        internal static readonly Icon Value =
+            Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
     }
 
     internal sealed class Tracker : ApplicationContext
@@ -100,7 +107,7 @@ namespace DesktopTimeTracker
 
             tray = new NotifyIcon
             {
-                Icon = System.Drawing.SystemIcons.Application,
+                Icon = AppIcon.Value,
                 Text = "Desktop Time Tracker",
                 ContextMenuStrip = menu,
                 Visible = true
