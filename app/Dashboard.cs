@@ -58,7 +58,7 @@ namespace DesktopTimeTracker
             this.setStartup = setStartup;
 
             Text = "Desktop Time Tracker";
-            Icon = SystemIcons.Application;
+            Icon = AppIcon.Value;
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96, 96);
             StartPosition = FormStartPosition.CenterScreen;

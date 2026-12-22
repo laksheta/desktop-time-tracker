@@ -11,7 +11,7 @@ $app = Join-Path $PSScriptRoot '..\app'
 $output = Join-Path $PSScriptRoot '..\build'
 $sources = (Get-ChildItem -LiteralPath $app -Filter '*.cs' -File).FullName
 $testExe = Join-Path $output 'Checks.exe'
-& $compiler /nologo /warnaserror /langversion:5 /target:exe /main:DesktopTimeTracker.Checks "/out:$testExe" "/win32manifest:$app\app.manifest" /r:System.Drawing.dll /r:System.Windows.Forms.dll $sources (Join-Path $PSScriptRoot 'Checks.cs')
+& $compiler /nologo /warnaserror /langversion:5 /target:exe /main:DesktopTimeTracker.Checks "/out:$testExe" "/win32manifest:$app\app.manifest" "/win32icon:$app\desktop-time-tracker.ico" /r:System.Drawing.dll /r:System.Windows.Forms.dll $sources (Join-Path $PSScriptRoot 'Checks.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile validation program.' }
 Copy-Item -LiteralPath (Join-Path $app 'DesktopTimeTracker.exe.config') -Destination "$testExe.config" -Force
 

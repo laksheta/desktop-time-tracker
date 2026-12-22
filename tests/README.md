@@ -26,4 +26,6 @@ Run on December 22, 2026 on Windows 11 Home build 26300.
 | Dashboard | Match the local date boundaries for Today, Last 7 days, and Last 30 days and render the app usage ring | Passed. Captured the Today view at 962 × 679 with sample data. |
 | Tray-mode resource sample | Observe memory and CPU with the dashboard closed | 34.0 MiB working set and 22.6 MiB private memory at 5, 10, and 15 seconds. Total CPU time was about 0.11 seconds at 15 seconds. The check used an isolated data folder. |
 
+The icon update was verified by extracting the custom icon from the compiled Windows executable and capturing the dashboard again.
+
 Physical sleep and resume, controller inactivity, and moving the window between monitors with different scaling are pending manual checks. The lock test uses a simulated Windows session notification.
