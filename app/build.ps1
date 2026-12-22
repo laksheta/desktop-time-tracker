@@ -12,7 +12,8 @@ New-Item -ItemType Directory -Path $output -Force | Out-Null
 $sources = (Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' -File).FullName
 $executable = Join-Path $output 'DesktopTimeTracker.exe'
 $manifest = Join-Path $PSScriptRoot 'app.manifest'
-& $compiler /nologo /warnaserror /optimize+ /langversion:5 /target:winexe "/out:$executable" "/win32manifest:$manifest" /r:System.Drawing.dll /r:System.Windows.Forms.dll $sources
+$icon = Join-Path $PSScriptRoot 'desktop-time-tracker.ico'
+& $compiler /nologo /warnaserror /optimize+ /langversion:5 /target:winexe "/out:$executable" "/win32manifest:$manifest" "/win32icon:$icon" /r:System.Drawing.dll /r:System.Windows.Forms.dll $sources
 if ($LASTEXITCODE -ne 0) { throw "Compilation failed with exit code $LASTEXITCODE." }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'DesktopTimeTracker.exe.config') -Destination $output -Force
 Write-Output $executable
