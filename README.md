@@ -16,3 +16,8 @@ Download the ZIP from [Releases](https://github.com/laksheta/desktop-time-tracke
 
 - [Build and usage](app/README.md)
 - [Validation plan and results](tests/README.md)
+
+---
+
+**Created by** kl · [krishnalaksheta@gmail.com](mailto:krishnalaksheta@gmail.com)  
+**Generated with** AI: Codex (OpenAI)
