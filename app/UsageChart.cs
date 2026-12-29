@@ -11,10 +11,16 @@ namespace DesktopTimeTracker
     {
         private static readonly Color GridLine = Color.FromArgb(234, 240, 242);
         private static readonly Color AxisLine = Color.FromArgb(216, 224, 228);
+        private static readonly Color HoverColumn = Color.FromArgb(239, 246, 244);
+        private static readonly Color HoverBar = Color.FromArgb(0, 134, 120);
+        private static readonly Color TooltipBackground = Color.FromArgb(25, 37, 48);
+        private static readonly Color TooltipMuted = Color.FromArgb(189, 204, 214);
         private readonly Font smallFont = new Font(SystemFonts.MessageBoxFont.FontFamily, 8.25f, FontStyle.Regular);
+        private readonly Font tooltipValueFont = new Font(SystemFonts.MessageBoxFont.FontFamily, 9f, FontStyle.Bold);
         private DateTime first;
         private bool hourly;
         private double[] minutes = new double[0];
+        private int hoveredIndex = -1;
 
         public UsageChart()
         {
@@ -23,6 +29,17 @@ namespace DesktopTimeTracker
             AccessibleName = "Tracked time by hour or day";
             AccessibleRole = AccessibleRole.Graphic;
             BackColor = Color.White;
+        }
+
+        internal int HoveredIndex { get { return hoveredIndex; } }
+
+        internal void SetHoveredIndex(int index)
+        {
+            int next = index >= 0 && index < minutes.Length ? index : -1;
+            if (hoveredIndex == next)
+                return;
+            hoveredIndex = next;
+            Invalidate();
         }
 
         public void SetRange(DateTime start, int days, List<Visit> visits)
@@ -45,7 +62,40 @@ namespace DesktopTimeTracker
                         minutes[index] += (segmentEnd - segmentStart).TotalMinutes;
                 }
             }
+            if (hoveredIndex >= minutes.Length)
+                hoveredIndex = -1;
             Invalidate();
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            SetHoveredIndex(HitTestIndex(e.Location));
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            SetHoveredIndex(-1);
+        }
+
+        internal int HitTestIndex(Point point)
+        {
+            if (minutes.Length == 0)
+                return -1;
+
+            float dpi = this.CreateGraphicsDpi() / 96f;
+            RectangleF plot = PlotArea(dpi);
+            if (plot.Width <= 0 || plot.Height <= 0)
+                return -1;
+            if (point.X < plot.Left || point.X > plot.Right || point.Y < plot.Top || point.Y > plot.Bottom)
+                return -1;
+
+            float step = plot.Width / minutes.Length;
+            int index = (int)((point.X - plot.Left) / step);
+            if (index < 0)
+                return 0;
+            return index >= minutes.Length ? minutes.Length - 1 : index;
         }
 
         private RectangleF PlotArea(float dpi)
@@ -75,14 +125,21 @@ namespace DesktopTimeTracker
                 rawMax = Math.Max(rawMax, value);
             double scaleMax = NiceCeiling(rawMax);
 
+            // Header title on left, hover hint on right
             int headerHeight = (int)(22 * dpi);
             TextRenderer.DrawText(graphics, hourly ? "Activity by hour" : "Activity by day", Font,
-                new Rectangle((int)plot.Left, 0, (int)plot.Width, headerHeight),
+                new Rectangle((int)plot.Left, 0, (int)(plot.Width * 0.55f), headerHeight),
                 Dashboard.Ink, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+            string hint = hoveredIndex >= 0 ? FormatSlotLabel(hoveredIndex) + " · " + FormatSlotDuration(minutes[hoveredIndex]) : "Hover a bar for details";
+            TextRenderer.DrawText(graphics, hint, smallFont,
+                new Rectangle((int)(plot.Left + plot.Width * 0.4f), 0, (int)(plot.Width * 0.6f), headerHeight),
+                hoveredIndex >= 0 ? Dashboard.Accent : Dashboard.Muted,
+                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
 
             float step = plot.Width / minutes.Length;
             float barWidth = Math.Max(3 * dpi, Math.Min(step * 0.62f, 44 * dpi));
 
+            // Horizontal gridlines and y-axis scale labels
             using (var gridPen = new Pen(GridLine, dpi))
             using (var axisPen = new Pen(AxisLine, dpi))
             {
@@ -96,7 +153,17 @@ namespace DesktopTimeTracker
                 DrawYAxisLabel(graphics, "0", plot.Bottom, plot.Left, dpi);
             }
 
+            // Hovered column highlight
+            if (hoveredIndex >= 0 && hoveredIndex < minutes.Length)
+            {
+                float colX = plot.Left + hoveredIndex * step;
+                using (var colBrush = new SolidBrush(HoverColumn))
+                    graphics.FillRectangle(colBrush, colX, plot.Top, step, plot.Height);
+            }
+
+            // Bars and x-axis labels
             using (var barBrush = new SolidBrush(Dashboard.Accent))
+            using (var hoverBarBrush = new SolidBrush(HoverBar))
             {
                 int labelHeight = (int)(22 * dpi);
                 for (int index = 0; index < minutes.Length; index++)
@@ -107,7 +174,8 @@ namespace DesktopTimeTracker
                         barHeight = Math.Max(barHeight, 2.5f * dpi);
                         float x = plot.Left + (index + 0.5f) * step - barWidth / 2f;
                         float y = plot.Bottom - barHeight;
-                        FillRoundedTopBar(graphics, barBrush, x, y, barWidth, barHeight, Math.Min(3.5f * dpi, barWidth / 2f));
+                        Brush fill = index == hoveredIndex ? hoverBarBrush : barBrush;
+                        FillRoundedTopBar(graphics, fill, x, y, barWidth, barHeight, Math.Min(3.5f * dpi, barWidth / 2f));
                     }
 
                     if (hourly ? index % 4 == 0 : minutes.Length <= 7 || index % 5 == 0)
@@ -122,6 +190,9 @@ namespace DesktopTimeTracker
                     }
                 }
             }
+
+            if (hoveredIndex >= 0 && hoveredIndex < minutes.Length)
+                DrawTooltip(graphics, plot, step, scaleMax, dpi);
         }
 
         private void DrawYAxisLabel(Graphics graphics, string text, float centerY, float plotLeft, float dpi)
@@ -130,6 +201,76 @@ namespace DesktopTimeTracker
             var bounds = new Rectangle(0, (int)(centerY - h / 2f), (int)(plotLeft - 6 * dpi), h);
             TextRenderer.DrawText(graphics, text, smallFont, bounds, Dashboard.Muted,
                 TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+        }
+
+        private void DrawTooltip(Graphics graphics, RectangleF plot, float step, double scaleMax, float dpi)
+        {
+            string slotText = FormatSlotLabel(hoveredIndex);
+            string valueText = FormatSlotDuration(minutes[hoveredIndex]);
+
+            Size slotSize = TextRenderer.MeasureText(graphics, slotText, smallFont, Size.Empty, TextFormatFlags.NoPadding);
+            Size valueSize = TextRenderer.MeasureText(graphics, valueText, tooltipValueFont, Size.Empty, TextFormatFlags.NoPadding);
+            int padX = (int)(9 * dpi);
+            int padY = (int)(6 * dpi);
+            int gapY = (int)(2 * dpi);
+            int boxWidth = Math.Max(slotSize.Width, valueSize.Width) + padX * 2;
+            int boxHeight = slotSize.Height + valueSize.Height + gapY + padY * 2;
+
+            float barCenterX = plot.Left + (hoveredIndex + 0.5f) * step;
+            float barHeight = minutes[hoveredIndex] > 0
+                ? Math.Max((float)(minutes[hoveredIndex] / scaleMax * (plot.Height - 2 * dpi)), 2.5f * dpi)
+                : 0;
+            float barTopY = plot.Bottom - barHeight;
+
+            float boxX = barCenterX - boxWidth / 2f;
+            float minX = plot.Left + 2 * dpi;
+            float maxX = Width - boxWidth - 4 * dpi;
+            if (boxX < minX)
+                boxX = minX;
+            if (boxX > maxX)
+                boxX = maxX;
+
+            float boxY = barTopY - boxHeight - 7 * dpi;
+            if (boxY < plot.Top)
+            {
+                // Place beside the bar if the bar is too tall for a top callout
+                boxY = plot.Top + 4 * dpi;
+                float rightCandidate = barCenterX + step * 0.6f + 6 * dpi;
+                float leftCandidate = barCenterX - step * 0.6f - boxWidth - 6 * dpi;
+                if (rightCandidate <= maxX)
+                    boxX = rightCandidate;
+                else if (leftCandidate >= minX)
+                    boxX = leftCandidate;
+            }
+
+            var box = new RectangleF(boxX, boxY, boxWidth, boxHeight);
+            using (var path = RoundedRect(box, 6 * dpi))
+            using (var bg = new SolidBrush(TooltipBackground))
+                graphics.FillPath(bg, path);
+
+            var slotRect = new Rectangle((int)boxX + padX, (int)boxY + padY, boxWidth - padX * 2, slotSize.Height);
+            var valueRect = new Rectangle((int)boxX + padX, slotRect.Bottom + gapY, boxWidth - padX * 2, valueSize.Height);
+            TextRenderer.DrawText(graphics, slotText, smallFont, slotRect, TooltipMuted,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(graphics, valueText, tooltipValueFont, valueRect, Color.White,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        }
+
+        internal string FormatSlotLabel(int index)
+        {
+            if (hourly)
+            {
+                int nextHour = (index + 1) % 24;
+                return index.ToString("00") + ":00 – " + nextHour.ToString("00") + ":00";
+            }
+            return first.AddDays(index).ToString("ddd, MMM d", CultureInfo.CurrentCulture);
+        }
+
+        internal static string FormatSlotDuration(double totalMinutes)
+        {
+            if (totalMinutes <= 0)
+                return "No activity";
+            return Dashboard.FormatDuration(TimeSpan.FromMinutes(totalMinutes));
         }
 
         private static double NiceCeiling(double rawMax)
@@ -178,10 +319,25 @@ namespace DesktopTimeTracker
             }
         }
 
+        private static GraphicsPath RoundedRect(RectangleF bounds, float radius)
+        {
+            float d = radius * 2f;
+            var path = new GraphicsPath();
+            path.AddArc(bounds.X, bounds.Y, d, d, 180, 90);
+            path.AddArc(bounds.Right - d, bounds.Y, d, d, 270, 90);
+            path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 0, 90);
+            path.AddArc(bounds.X, bounds.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
         protected override void Dispose(bool disposing)
         {
             if (disposing)
+            {
                 smallFont.Dispose();
+                tooltipValueFont.Dispose();
+            }
             base.Dispose(disposing);
         }
     }
