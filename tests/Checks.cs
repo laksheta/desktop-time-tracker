@@ -240,7 +240,15 @@ namespace DesktopTimeTracker
                 }
                 Console.WriteLine("PASS Today, Last 7 days, and Last 30 days range boundaries");
                 dashboard.SelectRange(days);
-                Pump(350);
+                Pump(200);
+                Require(!dashboard.IsDetailVisible, "app history panel stays hidden until an app is selected");
+                dashboard.SelectApp("edge");
+                Pump(100);
+                Require(dashboard.IsDetailVisible, "selecting an app opens the app history panel");
+                dashboard.ClearSelection();
+                Pump(100);
+                Require(!dashboard.IsDetailVisible, "clearing selection collapses the app history panel");
+                Pump(250);
                 using (Graphics display = dashboard.CreateGraphics())
                 using (var image = new Bitmap(dashboard.Width, dashboard.Height))
                 {
