@@ -31,12 +31,17 @@ namespace DesktopTimeTracker
         private readonly Button pause;
         private readonly Label status;
         private readonly UsageRing ring;
-        private readonly Label detailTitle;
         private readonly UsageChart chart;
+        private readonly TableLayoutPanel tables;
+        private readonly Control appsCard;
+        private readonly Control sessionsCard;
+        private readonly Label appsHint;
+        private readonly Label detailTitle;
         private readonly ListView apps;
         private readonly ListView sessions;
         private readonly Timer refresh;
         private List<IGrouping<string, Visit>> usage = new List<IGrouping<string, Visit>>();
+        private string selectedAppKey;
         private int days = 1;
         private int idleMinutes;
         private bool updating;
@@ -67,6 +72,7 @@ namespace DesktopTimeTracker
             BackColor = Surface;
             ForeColor = Ink;
             Font = SystemFonts.MessageBoxFont;
+            KeyPreview = true;
 
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 14, 20, 10), RowCount = 4, ColumnCount = 1 };
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 83));
@@ -122,17 +128,28 @@ namespace DesktopTimeTracker
             chart = new UsageChart { Dock = DockStyle.Fill };
             overview.Controls.Add(chart, 1, 0);
 
-            var tables = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = Padding.Empty };
-            tables.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 49));
-            tables.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 51));
+            tables = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = Padding.Empty };
+            tables.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            tables.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 0));
             layout.Controls.Add(tables, 0, 2);
 
             apps = MakeList("Apps ranked by time", "App", "Time");
-            apps.SelectedIndexChanged += delegate { if (!updating) ShowSessions(); };
+            apps.SelectedIndexChanged += delegate
+            {
+                if (updating)
+                    return;
+                selectedAppKey = apps.SelectedItems.Count > 0 ? apps.SelectedItems[0].Tag as string : null;
+                ShowSessions();
+            };
+            appsHint = LabelFor("Click an app to view history", 9, false, Muted);
+            appsHint.TextAlign = ContentAlignment.MiddleRight;
+            appsCard = MakeAppsCard(apps, appsHint);
             detailTitle = LabelFor("App history", 12, true, Ink);
             sessions = MakeList("App history", "Session started", "Time");
-            tables.Controls.Add(MakeCard(LabelFor("Apps", 12, true, Ink), apps, new Padding(0, 0, 5, 0)), 0, 0);
-            tables.Controls.Add(MakeCard(detailTitle, sessions, new Padding(5, 0, 0, 0)), 1, 0);
+            sessionsCard = MakeSessionsCard(detailTitle, sessions, ClearSelection);
+            sessionsCard.Visible = false;
+            tables.Controls.Add(appsCard, 0, 0);
+            tables.Controls.Add(sessionsCard, 1, 0);
 
             var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, Margin = Padding.Empty, WrapContents = false };
             var settings = ActionButton("Settings");
@@ -152,6 +169,10 @@ namespace DesktopTimeTracker
             Shown += delegate { RefreshHistory(); refresh.Start(); };
         }
 
+        internal UsageChart Chart { get { return chart; } }
+
+        internal bool IsDetailVisible { get { return sessionsCard.Visible; } }
+
         private void SetRange(int count)
         {
             settingRange = true;
@@ -166,6 +187,35 @@ namespace DesktopTimeTracker
         internal void SelectRange(int count)
         {
             SetRange(count);
+        }
+
+        internal void SelectApp(string key)
+        {
+            selectedAppKey = key;
+            updating = true;
+            foreach (ListViewItem item in apps.Items)
+                item.Selected = key != null && String.Equals(item.Tag as string, key, StringComparison.Ordinal);
+            updating = false;
+            ShowSessions();
+        }
+
+        internal void ClearSelection()
+        {
+            selectedAppKey = null;
+            updating = true;
+            apps.SelectedItems.Clear();
+            updating = false;
+            ShowSessions();
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Escape && sessionsCard.Visible)
+            {
+                ClearSelection();
+                e.Handled = true;
+            }
         }
 
         public void RefreshHistory()
@@ -211,7 +261,7 @@ namespace DesktopTimeTracker
             ring.SetTotals(appTicks);
             chart.SetRange(firstDay, days, visits);
 
-            string selectedKey = apps.SelectedItems.Count == 0 ? null : (string)apps.SelectedItems[0].Tag;
+            bool keepSelected = false;
             updating = true;
             apps.BeginUpdate();
             apps.Items.Clear();
@@ -223,35 +273,70 @@ namespace DesktopTimeTracker
                 item.SubItems[0].ForeColor = UsageRing.AppColor(index);
                 item.Tag = group.Key;
                 apps.Items.Add(item);
-                item.Selected = group.Key == selectedKey;
+                if (selectedAppKey != null && group.Key == selectedAppKey)
+                {
+                    item.Selected = true;
+                    keepSelected = true;
+                }
             }
-            if (apps.Items.Count > 0 && apps.SelectedItems.Count == 0)
-                apps.Items[0].Selected = true;
             apps.EndUpdate();
             updating = false;
+
+            if (!keepSelected)
+                selectedAppKey = null;
+
             ShowSessions();
         }
 
         private void ShowSessions()
         {
+            IGrouping<string, Visit> group = selectedAppKey == null
+                ? null
+                : usage.FirstOrDefault(item => item.Key == selectedAppKey);
+
+            if (group == null)
+            {
+                UpdateDetailVisibility(false);
+                sessions.BeginUpdate();
+                sessions.Items.Clear();
+                sessions.EndUpdate();
+                return;
+            }
+
+            detailTitle.Text = group.First().App.Name + " history";
             sessions.BeginUpdate();
             sessions.Items.Clear();
-            if (apps.SelectedItems.Count == 0)
+            foreach (var visit in Enumerable.Reverse(Merge(group)))
+                sessions.Items.Add(SessionRow(
+                    visit.Start.ToLocalTime().ToString("MMM d, h:mm:ss tt", CultureInfo.CurrentCulture), visit.End - visit.Start));
+            sessions.EndUpdate();
+            UpdateDetailVisibility(true);
+        }
+
+        private void UpdateDetailVisibility(bool show)
+        {
+            if (sessionsCard.Visible == show)
+                return;
+
+            tables.SuspendLayout();
+            if (show)
             {
-                detailTitle.Text = "App history";
-                if (usage.Count == 0)
-                    sessions.Items.Add("No activity in this range");
+                appsCard.Margin = new Padding(0, 0, 5, 0);
+                sessionsCard.Margin = new Padding(5, 0, 0, 0);
+                tables.ColumnStyles[0] = new ColumnStyle(SizeType.Percent, 49);
+                tables.ColumnStyles[1] = new ColumnStyle(SizeType.Percent, 51);
+                sessionsCard.Visible = true;
+                appsHint.Visible = false;
             }
             else
             {
-                string key = (string)apps.SelectedItems[0].Tag;
-                var group = usage.First(item => item.Key == key);
-                detailTitle.Text = group.First().App.Name + " history";
-                foreach (var visit in Enumerable.Reverse(Merge(group)))
-                    sessions.Items.Add(SessionRow(
-                        visit.Start.ToLocalTime().ToString("MMM d, h:mm:ss tt", CultureInfo.CurrentCulture), visit.End - visit.Start));
+                sessionsCard.Visible = false;
+                appsCard.Margin = Padding.Empty;
+                tables.ColumnStyles[0] = new ColumnStyle(SizeType.Percent, 100);
+                tables.ColumnStyles[1] = new ColumnStyle(SizeType.Absolute, 0);
+                appsHint.Visible = true;
             }
-            sessions.EndUpdate();
+            tables.ResumeLayout(true);
         }
 
         internal static List<Visit> Merge(IEnumerable<Visit> visits)
@@ -357,16 +442,49 @@ namespace DesktopTimeTracker
             return button;
         }
 
-        private static Control MakeCard(Label title, ListView list, Padding margin)
+        private static Control MakeAppsCard(ListView list, Label hint)
         {
             var card = new TableLayoutPanel
             {
-                Dock = DockStyle.Fill, BackColor = Color.White, Margin = margin,
+                Dock = DockStyle.Fill, BackColor = Color.White, Margin = Padding.Empty,
                 Padding = new Padding(12, 6, 12, 10), RowCount = 2, ColumnCount = 1
             };
             card.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
             card.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            card.Controls.Add(title, 0, 0);
+            var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            header.Controls.Add(LabelFor("Apps", 12, true, Ink), 0, 0);
+            header.Controls.Add(hint, 1, 0);
+            card.Controls.Add(header, 0, 0);
+            card.Controls.Add(list, 0, 1);
+            return card;
+        }
+
+        private static Control MakeSessionsCard(Label title, ListView list, Action onClose)
+        {
+            var card = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill, BackColor = Color.White, Margin = Padding.Empty,
+                Padding = new Padding(12, 6, 12, 10), RowCount = 2, ColumnCount = 1
+            };
+            card.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+            card.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 28));
+            header.Controls.Add(title, 0, 0);
+            var close = new Button
+            {
+                Text = "×", FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Muted,
+                Dock = DockStyle.Fill, Margin = new Padding(2, 3, 0, 3), Padding = Padding.Empty,
+                Font = new Font(SystemFonts.MessageBoxFont.FontFamily, 11f, FontStyle.Regular),
+                Cursor = Cursors.Hand, AccessibleName = "Close app history"
+            };
+            close.FlatAppearance.BorderSize = 0;
+            close.Click += delegate { onClose(); };
+            header.Controls.Add(close, 1, 0);
+            card.Controls.Add(header, 0, 0);
             card.Controls.Add(list, 0, 1);
             return card;
         }
