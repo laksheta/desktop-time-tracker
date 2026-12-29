@@ -248,6 +248,14 @@ namespace DesktopTimeTracker
                 dashboard.ClearSelection();
                 Pump(100);
                 Require(!dashboard.IsDetailVisible, "clearing selection collapses the app history panel");
+
+                dashboard.Chart.SetHoveredIndex(11);
+                Require(dashboard.Chart.HoveredIndex == 11, "hover index updates on chart");
+                Require(dashboard.Chart.FormatSlotLabel(11) == "11:00 – 12:00", "hourly hover label formats slot range");
+                Require(UsageChart.FormatSlotDuration(0) == "No activity", "empty slot formats as No activity");
+                Require(UsageChart.FormatSlotDuration(42) == "42 min", "active slot formats tracked duration");
+                Console.WriteLine("PASS collapsible app history panel and bar chart hover state");
+
                 Pump(250);
                 using (Graphics display = dashboard.CreateGraphics())
                 using (var image = new Bitmap(dashboard.Width, dashboard.Height))
