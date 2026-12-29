@@ -35,6 +35,7 @@ namespace DesktopTimeTracker
                 else
                 {
                     CheckClock(path);
+                    CheckDualMonitorPolicy();
                     if (args.Contains("--integration"))
                         CheckWindows(Path.Combine(path, "windows"));
                     if (args.Contains("--capture"))
@@ -84,6 +85,26 @@ namespace DesktopTimeTracker
             Console.WriteLine("PASS totals, separate visits, pause, reload, midnight, and interrupted records");
         }
 
+        private static void CheckDualMonitorPolicy()
+        {
+            var edge = new IntPtr(100);
+            var game = new IntPtr(200);
+
+            Require(DualMonitorPolicy.ResolveActiveWindow(edge, IntPtr.Zero, TimeSpan.FromSeconds(30), TimeSpan.Zero) == edge,
+                "single monitor or no fullscreen window keeps foreground app");
+            Require(DualMonitorPolicy.ResolveActiveWindow(edge, game, TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(1)) == game,
+                "recent controller input credits fullscreen game on other monitor");
+            Require(DualMonitorPolicy.ResolveActiveWindow(edge, game, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(30)) == edge,
+                "active keyboard/mouse input on second monitor credits foreground app");
+            Require(DualMonitorPolicy.ResolveActiveWindow(edge, game, TimeSpan.FromSeconds(12), TimeSpan.MaxValue) == game,
+                "idle keyboard/mouse with uncovered fullscreen game credits game");
+            Require(DualMonitorPolicy.EffectiveIdle(TimeSpan.FromMinutes(10), TimeSpan.FromSeconds(5)) == TimeSpan.FromSeconds(5),
+                "controller activity prevents inactivity pause");
+            Require(DualMonitorPolicy.EffectiveIdle(TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(8)) == TimeSpan.FromMinutes(8),
+                "effective idle uses most recent input source");
+            Console.WriteLine("PASS dual-monitor fullscreen and controller activity policy");
+        }
+
         private static double Total(IEnumerable<Visit> visits, AppIdentity app)
         {
             return visits.Where(visit => visit.App.Key == app.Key).Sum(visit => (visit.End - visit.Start).TotalSeconds);
@@ -107,7 +128,9 @@ namespace DesktopTimeTracker
                     DateTime start = DateTime.UtcNow;
                     DateTime lockedAt;
                     DateTime unlockedAt;
-                    using (var tracker = new Tracker(true, path, delegate { return foreground; }))
+                    using (var tracker = new Tracker(true, path, delegate { return foreground; },
+                        delegate { return IntPtr.Zero; }, delegate { return TimeSpan.Zero; },
+                        delegate { return TimeSpan.MaxValue; }))
                     {
                         Pump(825);
                         foreground = b;
@@ -138,6 +161,28 @@ namespace DesktopTimeTracker
                     Require(secondTime >= 0.45 && secondTime < 1.1, "quick app B visit captured below the sampling interval");
                     Console.WriteLine("PASS Windows foreground hook and lock message ({0:F2}s app A, {1:F2}s app B)",
                         firstTime, secondTime);
+
+                    string dualPath = Path.Combine(path, "dual");
+                    DateTime dualStart = DateTime.UtcNow;
+                    using (var tracker = new Tracker(true, dualPath,
+                        delegate { return b; },
+                        delegate { return a; },
+                        delegate { return TimeSpan.FromSeconds(4); },
+                        delegate { return TimeSpan.FromSeconds(1); }))
+                    {
+                        Pump(450);
+                        IntPtr window = FindWindow(null, "DesktopTimeTracker.BackgroundWindow");
+                        if (window != IntPtr.Zero)
+                            SendMessage(window, 0x0011, IntPtr.Zero, IntPtr.Zero);
+                    }
+
+                    var dualVisits = new History(Path.Combine(dualPath, "history")).Read(dualStart, DateTime.UtcNow, null);
+                    double dualGameTime = Total(dualVisits, firstApp);
+                    double dualBrowserTime = Total(dualVisits, secondApp);
+                    Require(dualGameTime >= 0.35 && dualBrowserTime == 0,
+                        "dual-monitor fullscreen game with controller activity is credited instead of focused browser");
+                    Console.WriteLine("PASS dual-monitor controller integration ({0:F2}s game, {1:F2}s browser)",
+                        dualGameTime, dualBrowserTime);
                 }
                 finally
                 {
