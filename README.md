@@ -8,7 +8,7 @@ Desktop Time Tracker is a lightweight Windows 11 dashboard for game playtime and
 
 ## Status
 
-The first release includes Today, Last 7 days, and Last 30 days, with a usage ring, time-of-day or daily bars, and sessions for each app. Windows validation covered quick switches, lock handling, history persistence, and the dashboard. See the validation log for the checks and measurements.
+The first release includes Today, Last 7 days, and Last 30 days, with a usage ring, time-of-day or daily bars, and sessions for each app. It also detects uncovered fullscreen games on another monitor during controller gameplay (XInput and WinMM) and falls back to process snapshots for elevated or anti-cheat games. Windows validation covered quick switches, dual-monitor controller priority, lock handling, history persistence, and the dashboard. See the validation log for the checks and measurements.
 
 Download the ZIP from [Releases](https://github.com/laksheta/desktop-time-tracker/releases/latest), extract it, and run `DesktopTimeTracker.exe`. Use the taskbar notification area icon to reopen the dashboard, pause, or exit.
 

@@ -15,17 +15,18 @@ Run the repeatable checks from the repository root in PowerShell. The integratio
 
 ## Results
 
-Run on December 22, 2026 on Windows 11 Home build 26300.
+Run on December 30, 2026 on Windows 11 (`.NET Framework 4.8` release build, `/warnaserror /langversion:5`).
 
-| Check | Expected result | Actual result |
-| --- | --- | --- |
-| Release build | Compiles with warnings treated as errors | Passed |
-| Visit totals and saved history | Show 60 minutes for a game and 5 minutes for Discord after an A → B → A sequence and a journal reopen | Passed |
-| Checkpoints and date boundaries | Join adjacent checkpoints, preserve separate visits, clip at the selected range, and read past an interrupted journal row | Passed |
-| Windows integration | Record a foreground event shorter than the two-second fallback interval and exclude a simulated lock interval | Passed. The short visit measured 0.66 seconds. |
-| Dashboard | Match the local date boundaries for Today, Last 7 days, and Last 30 days and render the app usage ring | Passed. Captured the Today view at 962 × 679 with sample data. |
-| Tray-mode resource sample | Observe memory and CPU with the dashboard closed | 34.0 MiB working set and 22.6 MiB private memory at 5, 10, and 15 seconds. Total CPU time was about 0.11 seconds at 15 seconds. The check used an isolated data folder. |
+| Check | Type | Expected result | Actual result |
+| --- | --- | --- | --- |
+| Release build | Build | Compiles with warnings treated as errors | Passed (`build/DesktopTimeTracker.exe`) |
+| Visit totals and saved history | Software test | Show 60 minutes for a game and 5 minutes for Discord after an A → B → A sequence and a journal reopen | Passed |
+| Checkpoints and date boundaries | Software test | Join adjacent checkpoints, preserve separate visits, clip at the selected range, and read past an interrupted journal row | Passed |
+| Dual-monitor and controller policy | Software test | Prefer an uncovered fullscreen app on another monitor during recent controller input or keyboard/mouse idle, keep focus during active browser input, and count controller input against inactivity timeout | Passed |
+| Windows integration | Software test | Record a foreground event shorter than the two-second fallback interval, exclude a simulated lock interval, and credit a fullscreen game over a focused browser during controller input | Passed. Short visit measured 0.64 seconds; dual-monitor controller check recorded 0.46 seconds for the game and 0.00 seconds for the browser. |
+| Dashboard | Software test | Match the local date boundaries for Today, Last 7 days, and Last 30 days and render the app usage ring | Passed. Captured the Today view at 962 × 679, 96 DPI with sample data. |
+| Tray-mode resource sample (Dec 22, 2026) | Software test | Observe memory and CPU with the dashboard closed | 34.0 MiB working set and 22.6 MiB private memory at 5, 10, and 15 seconds. Total CPU time was about 0.11 seconds at 15 seconds. The check used an isolated data folder. |
+| Physical dual-monitor + controller gameplay | Physical hardware / manual | Fullscreen game on primary monitor is credited while playing with a real controller and Edge stays focused on the second monitor | Pending |
+| Physical sleep/resume and mixed-DPI monitor move | Physical hardware / manual | Tracking pauses across sleep/resume and scales cleanly across different DPI monitors | Pending |
 
-The icon update was verified by extracting the custom icon from the compiled Windows executable and capturing the dashboard again.
-
-Physical sleep and resume, controller inactivity, and moving the window between monitors with different scaling are pending manual checks. The lock test uses a simulated Windows session notification.
+The icon update was verified on December 22, 2026 by extracting the custom icon from the compiled Windows executable and capturing the dashboard again. The lock test uses a simulated Windows session notification.
