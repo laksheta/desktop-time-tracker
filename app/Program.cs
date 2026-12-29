@@ -58,9 +58,13 @@ namespace DesktopTimeTracker
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DesktopTimeTracker");
         private readonly ActivityClock clock = new ActivityClock();
         private readonly WindowsActivity windows = new WindowsActivity();
+        private readonly GamepadActivity gamepad = new GamepadActivity();
         private readonly Queue<Visit> pending = new Queue<Visit>();
         private readonly History history;
         private readonly Func<IntPtr> foregroundWindow;
+        private readonly Func<IntPtr, IntPtr> fullscreenWindow;
+        private readonly Func<TimeSpan> inputIdle;
+        private readonly Func<DateTime, TimeSpan> gamepadIdle;
         private readonly TrackerWindow messages;
         private readonly WindowsActivity.WinEvent onForeground;
         private readonly IntPtr hook;
@@ -81,10 +85,15 @@ namespace DesktopTimeTracker
         private string writeError;
         private bool droppedVisits;
 
-        public Tracker(bool background, string dataFolder = null, Func<IntPtr> foregroundWindow = null)
+        public Tracker(bool background, string dataFolder = null, Func<IntPtr> foregroundWindow = null,
+            Func<IntPtr, IntPtr> fullscreenWindow = null, Func<TimeSpan> inputIdle = null,
+            Func<DateTime, TimeSpan> gamepadIdle = null)
         {
             folder = dataFolder ?? folder;
             this.foregroundWindow = foregroundWindow ?? WindowsActivity.GetForegroundWindow;
+            this.fullscreenWindow = fullscreenWindow ?? windows.FindFullscreenOnOtherMonitor;
+            this.inputIdle = inputIdle ?? WindowsActivity.InputIdle;
+            this.gamepadIdle = gamepadIdle ?? gamepad.Idle;
             history = new History(Path.Combine(folder, "history"));
             string idleFile = Path.Combine(folder, "idle.txt");
             if (File.Exists(idleFile))
@@ -247,15 +256,20 @@ namespace DesktopTimeTracker
             }
             else
             {
-                if (window != observedWindow)
+                TimeSpan keyboardMouseIdle = inputIdle();
+                TimeSpan controllerIdle = gamepadIdle(now);
+                IntPtr active = DualMonitorPolicy.ResolveActiveWindow(
+                    window, fullscreenWindow(window), keyboardMouseIdle, controllerIdle);
+
+                if (active != observedWindow)
                 {
-                    observedWindow = window;
-                    observedApp = windows.Identify(window);
+                    observedWindow = active;
+                    observedApp = windows.Identify(active);
                 }
 
                 if (idleMinutes > 0)
                 {
-                    TimeSpan idle = WindowsActivity.InputIdle();
+                    TimeSpan idle = DualMonitorPolicy.EffectiveIdle(keyboardMouseIdle, controllerIdle);
                     var limit = TimeSpan.FromMinutes(idleMinutes);
                     if (idle > limit)
                     {
@@ -267,7 +281,7 @@ namespace DesktopTimeTracker
                     }
                 }
 
-                Save(clock.Observe(window == IntPtr.Zero ? null : observedApp, now));
+                Save(clock.Observe(active == IntPtr.Zero ? null : observedApp, now));
             }
 
             lastSample = now;
