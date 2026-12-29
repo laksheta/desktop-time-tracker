@@ -559,8 +559,7 @@ namespace DesktopTimeTracker
 
     internal static class DualMonitorPolicy
     {
-        internal static readonly TimeSpan GamepadActiveWindow = TimeSpan.FromSeconds(15);
-        internal static readonly TimeSpan KeyboardMouseFocusGrace = TimeSpan.FromSeconds(10);
+        internal static readonly TimeSpan GamepadActiveWindow = TimeSpan.FromSeconds(30);
 
         public static IntPtr ResolveActiveWindow(
             IntPtr foregroundWindow,
@@ -571,13 +570,8 @@ namespace DesktopTimeTracker
             if (otherMonitorFullscreenWindow == IntPtr.Zero)
                 return foregroundWindow;
 
-            if (foregroundWindow == IntPtr.Zero)
-                return otherMonitorFullscreenWindow;
-
-            if (gamepadIdle <= GamepadActiveWindow && gamepadIdle <= keyboardMouseIdle)
-                return otherMonitorFullscreenWindow;
-
-            if (keyboardMouseIdle >= KeyboardMouseFocusGrace)
+            if (gamepadIdle <= GamepadActiveWindow &&
+                (foregroundWindow == IntPtr.Zero || gamepadIdle <= keyboardMouseIdle))
                 return otherMonitorFullscreenWindow;
 
             return foregroundWindow;

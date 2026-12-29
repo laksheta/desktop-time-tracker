@@ -94,10 +94,10 @@ namespace DesktopTimeTracker
                 "single monitor or no fullscreen window keeps foreground app");
             Require(DualMonitorPolicy.ResolveActiveWindow(edge, game, TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(1)) == game,
                 "recent controller input credits fullscreen game on other monitor");
-            Require(DualMonitorPolicy.ResolveActiveWindow(edge, game, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(30)) == edge,
+            Require(DualMonitorPolicy.ResolveActiveWindow(edge, game, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(45)) == edge,
                 "active keyboard/mouse input on second monitor credits foreground app");
-            Require(DualMonitorPolicy.ResolveActiveWindow(edge, game, TimeSpan.FromSeconds(12), TimeSpan.MaxValue) == game,
-                "idle keyboard/mouse with uncovered fullscreen game credits game");
+            Require(DualMonitorPolicy.ResolveActiveWindow(edge, game, TimeSpan.FromSeconds(12), TimeSpan.MaxValue) == edge,
+                "idle keyboard/mouse without controller activity keeps focused app on second monitor");
             Require(DualMonitorPolicy.EffectiveIdle(TimeSpan.FromMinutes(10), TimeSpan.FromSeconds(5)) == TimeSpan.FromSeconds(5),
                 "controller activity prevents inactivity pause");
             Require(DualMonitorPolicy.EffectiveIdle(TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(8)) == TimeSpan.FromMinutes(8),
