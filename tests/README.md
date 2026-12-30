@@ -27,6 +27,7 @@ Run on December 30, 2026 on Windows 11 (`.NET Framework 4.8` release build, `/wa
 | Dashboard | Software test | Match the local date boundaries for Today, Last 7 days, and Last 30 days, keep the app history panel collapsed until an app is selected, update hover time state on the bar chart, and render the dashboard with embedded PerMonitorV2 manifest | Passed. Captured the Today view at 962 × 679, 96 DPI with sample data and hover callout. |
 | Tray-mode resource sample (Dec 22, 2026) | Software test | Observe memory and CPU with the dashboard closed | 34.0 MiB working set and 22.6 MiB private memory at 5, 10, and 15 seconds. Total CPU time was about 0.11 seconds at 15 seconds. The check used an isolated data folder. |
 | Physical dual-monitor + controller gameplay | Physical hardware / manual | Fullscreen game on primary monitor is credited while playing with a real controller and Edge stays focused on the second monitor | Pending |
-| Physical sleep/resume and mixed-DPI monitor move | Physical hardware / manual | Tracking pauses across sleep/resume and scales cleanly across different DPI monitors | Pending |
+| Physical mixed-DPI monitor move | Physical hardware / manual | Scales cleanly and renders sharply across different DPI monitors | Passed (Dec 30, 2026). Confirmed crisp rendering on the laptop monitor and external monitor with the embedded PerMonitorV2 manifest build. |
+| Physical sleep/resume | Physical hardware / manual | Tracking pauses across sleep/resume | Pending |
 
 The icon update was verified on December 22, 2026 by extracting the custom icon from the compiled Windows executable and capturing the dashboard again. The lock test uses a simulated Windows session notification.
