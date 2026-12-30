@@ -195,7 +195,32 @@ namespace DesktopTimeTracker
                 if (Visible && WindowState != FormWindowState.Minimized)
                     RefreshHistory();
             };
-            Shown += delegate { RefreshHistory(); refresh.Start(); };
+            DpiChanged += delegate { ApplyDpiMetrics(); };
+            Shown += delegate { ApplyDpiMetrics(); RefreshHistory(); refresh.Start(); };
+        }
+
+        private void ApplyDpiMetrics()
+        {
+            float scale = this.CreateGraphicsDpi() / 96f;
+            SetListRowHeight(apps, Math.Max(20, (int)Math.Round(30 * scale)));
+            SetListRowHeight(sessions, Math.Max(20, (int)Math.Round(28 * scale)));
+            status.RefreshMetrics();
+            ResizeAppsColumns();
+            ResizeSessionsColumns();
+            ring.Invalidate();
+            chart.Invalidate();
+        }
+
+        private static void SetListRowHeight(ListView list, int height)
+        {
+            if (list == null)
+                return;
+            ImageList previous = list.SmallImageList;
+            if (previous != null && previous.ImageSize.Height == height)
+                return;
+            list.SmallImageList = new ImageList { ImageSize = new Size(1, height) };
+            if (previous != null)
+                previous.Dispose();
         }
 
         internal UsageChart Chart { get { return chart; } }
@@ -482,6 +507,10 @@ namespace DesktopTimeTracker
             {
                 if (refresh != null)
                     refresh.Dispose();
+                if (apps != null && apps.SmallImageList != null)
+                    apps.SmallImageList.Dispose();
+                if (sessions != null && sessions.SmallImageList != null)
+                    sessions.SmallImageList.Dispose();
                 regularFont.Dispose();
                 boldFont.Dispose();
                 smallFont.Dispose();
@@ -785,6 +814,11 @@ namespace DesktopTimeTracker
         {
             statusText = text ?? "";
             active = isActive;
+            RefreshMetrics();
+        }
+
+        public void RefreshMetrics()
+        {
             float dpi = this.CreateGraphicsDpi() / 96f;
             Size textSize = TextRenderer.MeasureText(statusText, labelFont);
             Width = Math.Max((int)(72 * dpi), textSize.Width + (int)(28 * dpi));
