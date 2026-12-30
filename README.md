@@ -20,4 +20,4 @@ Download the ZIP from [Releases](https://github.com/laksheta/desktop-time-tracke
 ---
 
 **Created by** kl · [krishnalaksheta@gmail.com](mailto:krishnalaksheta@gmail.com)  
-**Generated with** AI: Codex (OpenAI)
+**Generated with** AI: Codex (OpenAI), Gemini (Google)
