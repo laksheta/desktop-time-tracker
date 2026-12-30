@@ -29,6 +29,8 @@ namespace DesktopTimeTracker
             AccessibleName = "Tracked time by app";
         }
 
+        public static int PaletteCount { get { return Colors.Length; } }
+
         public static Color AppColor(int index)
         {
             return index < Colors.Length ? Colors[index] : Other;

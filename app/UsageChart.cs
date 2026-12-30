@@ -9,17 +9,32 @@ namespace DesktopTimeTracker
 {
     internal sealed class UsageChart : Control
     {
+        internal sealed class SlotSegment
+        {
+            public readonly int ColorIndex;
+            public readonly string Name;
+            public readonly double Minutes;
+
+            public SlotSegment(int colorIndex, string name, double minutes)
+            {
+                ColorIndex = colorIndex;
+                Name = name;
+                Minutes = minutes;
+            }
+        }
+
         private static readonly Color GridLine = Color.FromArgb(234, 240, 242);
         private static readonly Color AxisLine = Color.FromArgb(216, 224, 228);
         private static readonly Color HoverColumn = Color.FromArgb(239, 246, 244);
-        private static readonly Color HoverBar = Color.FromArgb(0, 134, 120);
         private static readonly Color TooltipBackground = Color.FromArgb(25, 37, 48);
+        private static readonly Color TooltipDivider = Color.FromArgb(48, 64, 78);
         private static readonly Color TooltipMuted = Color.FromArgb(189, 204, 214);
         private readonly Font smallFont = new Font(SystemFonts.MessageBoxFont.FontFamily, 8.25f, FontStyle.Regular);
-        private readonly Font tooltipValueFont = new Font(SystemFonts.MessageBoxFont.FontFamily, 9f, FontStyle.Bold);
+        private readonly Font tooltipValueFont = new Font(SystemFonts.MessageBoxFont.FontFamily, 8.75f, FontStyle.Bold);
         private DateTime first;
         private bool hourly;
         private double[] minutes = new double[0];
+        private List<SlotSegment>[] segments = new List<SlotSegment>[0];
         private int hoveredIndex = -1;
 
         public UsageChart()
@@ -33,6 +48,13 @@ namespace DesktopTimeTracker
 
         internal int HoveredIndex { get { return hoveredIndex; } }
 
+        internal IList<SlotSegment> GetSlotSegments(int index)
+        {
+            if (index < 0 || index >= segments.Length)
+                return new SlotSegment[0];
+            return segments[index];
+        }
+
         internal void SetHoveredIndex(int index)
         {
             int next = index >= 0 && index < minutes.Length ? index : -1;
@@ -42,26 +64,69 @@ namespace DesktopTimeTracker
             Invalidate();
         }
 
-        public void SetRange(DateTime start, int days, List<Visit> visits)
+        public void SetRange(DateTime start, int days, List<Visit> visits, List<AppIdentity> rankedApps)
         {
             first = start;
             hourly = days == 1;
-            minutes = new double[hourly ? 24 : days];
-            for (int index = 0; index < minutes.Length; index++)
+            int count = hourly ? 24 : days;
+            minutes = new double[count];
+            segments = new List<SlotSegment>[count];
+
+            int paletteCount = UsageRing.PaletteCount;
+            int bucketCount = paletteCount + 1;
+            var appBucket = new Dictionary<string, int>(StringComparer.Ordinal);
+            var bucketNames = new string[bucketCount];
+            bucketNames[paletteCount] = "Other";
+
+            if (rankedApps != null)
+            {
+                for (int i = 0; i < rankedApps.Count; i++)
+                {
+                    int bucket = i < paletteCount ? i : paletteCount;
+                    appBucket[rankedApps[i].Key] = bucket;
+                    if (bucket < paletteCount)
+                        bucketNames[bucket] = rankedApps[i].Name;
+                }
+            }
+
+            for (int index = 0; index < count; index++)
             {
                 DateTime localStart = hourly ? first.AddHours(index) : first.AddDays(index);
                 DateTime localEnd = hourly ? localStart.AddHours(1) : localStart.AddDays(1);
                 DateTime from = localStart.ToUniversalTime();
                 DateTime to = localEnd.ToUniversalTime();
 
+                var bucketMinutes = new double[bucketCount];
+                double slotTotal = 0;
+
                 foreach (var visit in visits)
                 {
                     DateTime segmentStart = visit.Start > from ? visit.Start : from;
                     DateTime segmentEnd = visit.End < to ? visit.End : to;
                     if (segmentEnd > segmentStart)
-                        minutes[index] += (segmentEnd - segmentStart).TotalMinutes;
+                    {
+                        double mins = (segmentEnd - segmentStart).TotalMinutes;
+                        slotTotal += mins;
+                        int bucket;
+                        if (!appBucket.TryGetValue(visit.App.Key, out bucket))
+                            bucket = paletteCount;
+                        bucketMinutes[bucket] += mins;
+                    }
                 }
+
+                minutes[index] = slotTotal;
+                var slotSegments = new List<SlotSegment>();
+                for (int bucket = 0; bucket < bucketCount; bucket++)
+                {
+                    if (bucketMinutes[bucket] > 0)
+                    {
+                        string name = bucketNames[bucket] ?? "Other";
+                        slotSegments.Add(new SlotSegment(bucket, name, bucketMinutes[bucket]));
+                    }
+                }
+                segments[index] = slotSegments;
             }
+
             if (hoveredIndex >= minutes.Length)
                 hoveredIndex = -1;
             Invalidate();
@@ -161,38 +226,71 @@ namespace DesktopTimeTracker
                     graphics.FillRectangle(colBrush, colX, plot.Top, step, plot.Height);
             }
 
-            // Bars and x-axis labels
-            using (var barBrush = new SolidBrush(Dashboard.Accent))
-            using (var hoverBarBrush = new SolidBrush(HoverBar))
+            // Stacked bars and x-axis labels
+            int labelHeight = (int)(22 * dpi);
+            for (int index = 0; index < minutes.Length; index++)
             {
-                int labelHeight = (int)(22 * dpi);
-                for (int index = 0; index < minutes.Length; index++)
+                if (minutes[index] > 0)
                 {
-                    if (minutes[index] > 0)
-                    {
-                        float barHeight = (float)(minutes[index] / scaleMax * (plot.Height - 2 * dpi));
-                        barHeight = Math.Max(barHeight, 2.5f * dpi);
-                        float x = plot.Left + (index + 0.5f) * step - barWidth / 2f;
-                        float y = plot.Bottom - barHeight;
-                        Brush fill = index == hoveredIndex ? hoverBarBrush : barBrush;
-                        FillRoundedTopBar(graphics, fill, x, y, barWidth, barHeight, Math.Min(3.5f * dpi, barWidth / 2f));
-                    }
+                    float barHeight = (float)(minutes[index] / scaleMax * (plot.Height - 2 * dpi));
+                    barHeight = Math.Max(barHeight, 2.5f * dpi);
+                    float x = plot.Left + (index + 0.5f) * step - barWidth / 2f;
+                    float y = plot.Bottom - barHeight;
+                    float radius = Math.Min(3.5f * dpi, barWidth / 2f);
+                    Color seamColor = index == hoveredIndex ? HoverColumn : Color.White;
+                    DrawStackedBar(graphics, segments[index], minutes[index], x, y, barWidth, barHeight, radius, seamColor, dpi);
+                }
 
-                    if (hourly ? index % 4 == 0 : minutes.Length <= 7 || index % 5 == 0)
-                    {
-                        string label = hourly ? index.ToString("00") + ":00" :
-                            first.AddDays(index).ToString(minutes.Length <= 7 ? "ddd" : "MMM d", CultureInfo.CurrentCulture);
-                        int labelSpan = hourly ? 4 : (minutes.Length <= 7 ? 1 : 5);
-                        var bounds = new Rectangle((int)(plot.Left + index * step), (int)plot.Bottom + (int)(2 * dpi),
-                            (int)(labelSpan * step), labelHeight);
-                        TextRenderer.DrawText(graphics, label, smallFont, bounds, Dashboard.Muted,
-                            (hourly ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter) | TextFormatFlags.VerticalCenter);
-                    }
+                if (hourly ? index % 4 == 0 : minutes.Length <= 7 || index % 5 == 0)
+                {
+                    string label = hourly ? index.ToString("00") + ":00" :
+                        first.AddDays(index).ToString(minutes.Length <= 7 ? "ddd" : "MMM d", CultureInfo.CurrentCulture);
+                    int labelSpan = hourly ? 4 : (minutes.Length <= 7 ? 1 : 5);
+                    var bounds = new Rectangle((int)(plot.Left + index * step), (int)plot.Bottom + (int)(2 * dpi),
+                        (int)(labelSpan * step), labelHeight);
+                    TextRenderer.DrawText(graphics, label, smallFont, bounds, Dashboard.Muted,
+                        (hourly ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter) | TextFormatFlags.VerticalCenter);
                 }
             }
 
             if (hoveredIndex >= 0 && hoveredIndex < minutes.Length)
                 DrawTooltip(graphics, plot, step, scaleMax, dpi);
+        }
+
+        private static void DrawStackedBar(Graphics graphics, List<SlotSegment> slotSegments, double slotTotal,
+            float x, float y, float width, float height, float radius, Color seamColor, float dpi)
+        {
+            if (slotSegments == null || slotSegments.Count == 0 || slotTotal <= 0)
+                return;
+
+            using (var clipPath = RoundedTopBarPath(x, y, width, height, radius))
+            {
+                GraphicsState state = graphics.Save();
+                graphics.SetClip(clipPath, CombineMode.Intersect);
+
+                float currentBottom = y + height;
+                float seamThickness = Math.Max(0.8f, 0.9f * dpi);
+                for (int i = 0; i < slotSegments.Count; i++)
+                {
+                    SlotSegment seg = slotSegments[i];
+                    float segHeight = (float)(seg.Minutes / slotTotal * height);
+                    float segTop = i == slotSegments.Count - 1 ? y : Math.Max(y, currentBottom - segHeight);
+                    float drawHeight = Math.Max(0.5f, currentBottom - segTop);
+
+                    using (var brush = new SolidBrush(UsageRing.AppColor(seg.ColorIndex)))
+                        graphics.FillRectangle(brush, x - 0.5f, segTop, width + 1f, drawHeight + 0.5f);
+
+                    if (i < slotSegments.Count - 1 && segHeight >= 2.5f * dpi)
+                    {
+                        using (var seam = new Pen(seamColor, seamThickness))
+                            graphics.DrawLine(seam, x - 0.5f, segTop, x + width + 0.5f, segTop);
+                    }
+
+                    currentBottom = segTop;
+                }
+
+                graphics.Restore(state);
+            }
         }
 
         private void DrawYAxisLabel(Graphics graphics, string text, float centerY, float plotLeft, float dpi)
@@ -208,13 +306,51 @@ namespace DesktopTimeTracker
             string slotText = FormatSlotLabel(hoveredIndex);
             string valueText = FormatSlotDuration(minutes[hoveredIndex]);
 
-            Size slotSize = TextRenderer.MeasureText(graphics, slotText, smallFont, Size.Empty, TextFormatFlags.NoPadding);
-            Size valueSize = TextRenderer.MeasureText(graphics, valueText, tooltipValueFont, Size.Empty, TextFormatFlags.NoPadding);
+            var rows = new List<SlotSegment>(segments[hoveredIndex]);
+            rows.Sort(delegate(SlotSegment a, SlotSegment b)
+            {
+                int byMinutes = b.Minutes.CompareTo(a.Minutes);
+                return byMinutes != 0 ? byMinutes : a.ColorIndex.CompareTo(b.ColorIndex);
+            });
+
             int padX = (int)(9 * dpi);
             int padY = (int)(6 * dpi);
             int gapY = (int)(2 * dpi);
-            int boxWidth = Math.Max(slotSize.Width, valueSize.Width) + padX * 2;
-            int boxHeight = slotSize.Height + valueSize.Height + gapY + padY * 2;
+            int dotSize = Math.Max(6, (int)(7 * dpi));
+            int dotGap = (int)(6 * dpi);
+            int colGap = (int)(12 * dpi);
+            int maxNameWidth = (int)(130 * dpi);
+
+            Size slotSize = TextRenderer.MeasureText(graphics, slotText, smallFont, Size.Empty, TextFormatFlags.NoPadding);
+            Size valueSize = TextRenderer.MeasureText(graphics, valueText, tooltipValueFont, Size.Empty, TextFormatFlags.NoPadding);
+
+            int boxWidth;
+            int boxHeight;
+            int rowHeight = Math.Max(slotSize.Height, (int)(14 * dpi));
+
+            if (rows.Count == 0)
+            {
+                boxWidth = Math.Max(slotSize.Width, valueSize.Width) + padX * 2;
+                boxHeight = slotSize.Height + valueSize.Height + gapY + padY * 2;
+            }
+            else
+            {
+                int headerWidth = slotSize.Width + colGap + valueSize.Width;
+                int maxRowWidth = headerWidth;
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    Size nameSize = TextRenderer.MeasureText(graphics, rows[i].Name, smallFont, Size.Empty, TextFormatFlags.NoPadding);
+                    Size durSize = TextRenderer.MeasureText(graphics, FormatSlotDuration(rows[i].Minutes), smallFont, Size.Empty, TextFormatFlags.NoPadding);
+                    int w = dotSize + dotGap + Math.Min(nameSize.Width, maxNameWidth) + colGap + durSize.Width;
+                    if (w > maxRowWidth)
+                        maxRowWidth = w;
+                }
+                int headerHeight = Math.Max(slotSize.Height, valueSize.Height);
+                int dividerGap = (int)(7 * dpi);
+                int rowGap = (int)(2 * dpi);
+                boxWidth = maxRowWidth + padX * 2;
+                boxHeight = padY * 2 + headerHeight + dividerGap + rows.Count * rowHeight + Math.Max(0, rows.Count - 1) * rowGap;
+            }
 
             float barCenterX = plot.Left + (hoveredIndex + 0.5f) * step;
             float barHeight = minutes[hoveredIndex] > 0
@@ -222,38 +358,88 @@ namespace DesktopTimeTracker
                 : 0;
             float barTopY = plot.Bottom - barHeight;
 
-            float boxX = barCenterX - boxWidth / 2f;
             float minX = plot.Left + 2 * dpi;
-            float maxX = Width - boxWidth - 4 * dpi;
-            if (boxX < minX)
-                boxX = minX;
-            if (boxX > maxX)
-                boxX = maxX;
-
+            float maxX = Math.Max(minX, Width - boxWidth - 4 * dpi);
+            float boxX = barCenterX - boxWidth / 2f;
             float boxY = barTopY - boxHeight - 7 * dpi;
+
             if (boxY < plot.Top)
             {
-                // Place beside the bar if the bar is too tall for a top callout
-                boxY = plot.Top + 4 * dpi;
+                // Place beside the bar when there is not enough vertical room above it
                 float rightCandidate = barCenterX + step * 0.6f + 6 * dpi;
                 float leftCandidate = barCenterX - step * 0.6f - boxWidth - 6 * dpi;
                 if (rightCandidate <= maxX)
                     boxX = rightCandidate;
                 else if (leftCandidate >= minX)
                     boxX = leftCandidate;
+                boxY = Math.Max(2 * dpi, Math.Min(Height - boxHeight - 2 * dpi, plot.Top + 2 * dpi));
             }
+
+            if (boxX < minX)
+                boxX = minX;
+            if (boxX > maxX)
+                boxX = maxX;
+            if (boxY < 2 * dpi)
+                boxY = 2 * dpi;
+            if (boxY + boxHeight > Height - 2 * dpi)
+                boxY = Math.Max(2 * dpi, Height - boxHeight - 2 * dpi);
 
             var box = new RectangleF(boxX, boxY, boxWidth, boxHeight);
             using (var path = RoundedRect(box, 6 * dpi))
             using (var bg = new SolidBrush(TooltipBackground))
                 graphics.FillPath(bg, path);
 
-            var slotRect = new Rectangle((int)boxX + padX, (int)boxY + padY, boxWidth - padX * 2, slotSize.Height);
-            var valueRect = new Rectangle((int)boxX + padX, slotRect.Bottom + gapY, boxWidth - padX * 2, valueSize.Height);
-            TextRenderer.DrawText(graphics, slotText, smallFont, slotRect, TooltipMuted,
+            int contentX = (int)boxX + padX;
+            int contentWidth = boxWidth - padX * 2;
+
+            if (rows.Count == 0)
+            {
+                var slotRect = new Rectangle(contentX, (int)boxY + padY, contentWidth, slotSize.Height);
+                var valueRect = new Rectangle(contentX, slotRect.Bottom + gapY, contentWidth, valueSize.Height);
+                TextRenderer.DrawText(graphics, slotText, smallFont, slotRect, TooltipMuted,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                TextRenderer.DrawText(graphics, valueText, tooltipValueFont, valueRect, Color.White,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                return;
+            }
+
+            int headerH = Math.Max(slotSize.Height, valueSize.Height);
+            int curY = (int)boxY + padY;
+            var headerSlotRect = new Rectangle(contentX, curY, Math.Max(1, contentWidth - valueSize.Width - (int)(4 * dpi)), headerH);
+            var headerValRect = new Rectangle(contentX, curY, contentWidth, headerH);
+            TextRenderer.DrawText(graphics, slotText, smallFont, headerSlotRect, TooltipMuted,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-            TextRenderer.DrawText(graphics, valueText, tooltipValueFont, valueRect, Color.White,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(graphics, valueText, tooltipValueFont, headerValRect, Color.White,
+                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+            int divY = curY + headerH + (int)(3 * dpi);
+            using (var divPen = new Pen(TooltipDivider, Math.Max(1f, dpi)))
+                graphics.DrawLine(divPen, contentX, divY, contentX + contentWidth, divY);
+
+            curY = divY + (int)(4 * dpi);
+            int itemGap = (int)(2 * dpi);
+            for (int i = 0; i < rows.Count; i++)
+            {
+                SlotSegment seg = rows[i];
+                string durText = FormatSlotDuration(seg.Minutes);
+                Size durSize = TextRenderer.MeasureText(graphics, durText, smallFont, Size.Empty, TextFormatFlags.NoPadding);
+
+                float dotY = curY + (rowHeight - dotSize) / 2f;
+                using (var dotBrush = new SolidBrush(UsageRing.AppColor(seg.ColorIndex)))
+                    graphics.FillEllipse(dotBrush, contentX, dotY, dotSize, dotSize);
+
+                int nameX = contentX + dotSize + dotGap;
+                int nameW = Math.Max(1, contentX + contentWidth - durSize.Width - (int)(6 * dpi) - nameX);
+                var nameRect = new Rectangle(nameX, curY, nameW, rowHeight);
+                var durRect = new Rectangle(contentX + contentWidth - durSize.Width, curY, durSize.Width, rowHeight);
+
+                TextRenderer.DrawText(graphics, seg.Name, smallFont, nameRect, Color.White,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                TextRenderer.DrawText(graphics, durText, smallFont, durRect, TooltipMuted,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+                curY += rowHeight + itemGap;
+            }
         }
 
         internal string FormatSlotLabel(int index)
@@ -301,22 +487,20 @@ namespace DesktopTimeTracker
             return Math.Max(1, (int)Math.Round(mins)) + "m";
         }
 
-        private static void FillRoundedTopBar(Graphics graphics, Brush brush, float x, float y, float width, float height, float radius)
+        private static GraphicsPath RoundedTopBarPath(float x, float y, float width, float height, float radius)
         {
+            var path = new GraphicsPath();
             if (radius < 1f || height <= radius)
             {
-                graphics.FillRectangle(brush, x, y, width, height);
-                return;
+                path.AddRectangle(new RectangleF(x, y, width, height));
+                return path;
             }
             float d = radius * 2f;
-            using (var path = new GraphicsPath())
-            {
-                path.AddArc(x, y, d, d, 180, 90);
-                path.AddArc(x + width - d, y, d, d, 270, 90);
-                path.AddLine(x + width, y + height, x, y + height);
-                path.CloseFigure();
-                graphics.FillPath(brush, path);
-            }
+            path.AddArc(x, y, d, d, 180, 90);
+            path.AddArc(x + width - d, y, d, d, 270, 90);
+            path.AddLine(x + width, y + height, x, y + height);
+            path.CloseFigure();
+            return path;
         }
 
         private static GraphicsPath RoundedRect(RectangleF bounds, float radius)

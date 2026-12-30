@@ -322,7 +322,10 @@ namespace DesktopTimeTracker
             long[] appTicks = usage.Select(group => group.Sum(visit => (visit.End - visit.Start).Ticks)).ToArray();
             totalTicks = appTicks.Sum();
             ring.SetTotals(appTicks);
-            chart.SetRange(firstDay, days, visits);
+            var rankedApps = new List<AppIdentity>(usage.Count);
+            for (int index = 0; index < usage.Count; index++)
+                rankedApps.Add(usage[index].First().App);
+            chart.SetRange(firstDay, days, visits, rankedApps);
 
             bool keepSelected = false;
             updating = true;
