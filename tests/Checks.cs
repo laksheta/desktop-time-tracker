@@ -36,6 +36,7 @@ namespace DesktopTimeTracker
                 {
                     CheckClock(path);
                     CheckDualMonitorPolicy();
+                    CheckStackedChart();
                     if (args.Contains("--integration"))
                         CheckWindows(Path.Combine(path, "windows"));
                     if (args.Contains("--capture"))
@@ -103,6 +104,42 @@ namespace DesktopTimeTracker
             Require(DualMonitorPolicy.EffectiveIdle(TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(8)) == TimeSpan.FromMinutes(8),
                 "effective idle uses most recent input source");
             Console.WriteLine("PASS dual-monitor fullscreen and controller activity policy");
+        }
+
+        private static void CheckStackedChart()
+        {
+            var apps = new List<AppIdentity>
+            {
+                new AppIdentity("a1", "App 1"),
+                new AppIdentity("a2", "App 2"),
+                new AppIdentity("a3", "App 3"),
+                new AppIdentity("a4", "App 4"),
+                new AppIdentity("a5", "App 5"),
+                new AppIdentity("a6", "App 6")
+            };
+            DateTime day = new DateTime(2026, 6, 18, 0, 0, 0, DateTimeKind.Local);
+            DateTime slotStart = day.AddHours(10).ToUniversalTime();
+            var visits = new List<Visit>
+            {
+                new Visit(apps[0], slotStart, slotStart.AddMinutes(15)),
+                new Visit(apps[2], slotStart.AddMinutes(15), slotStart.AddMinutes(25)),
+                new Visit(apps[5], slotStart.AddMinutes(25), slotStart.AddMinutes(30))
+            };
+
+            using (var chart = new UsageChart())
+            {
+                chart.SetRange(day, 1, visits, apps);
+                var segs = chart.GetSlotSegments(10);
+                Require(segs.Count == 3, "stacked slot splits time across distinct apps");
+                Require(segs[0].ColorIndex == 0 && segs[0].Name == "App 1" && Math.Abs(segs[0].Minutes - 15) < 0.01,
+                    "first segment uses rank-0 color and minutes");
+                Require(segs[1].ColorIndex == 2 && segs[1].Name == "App 3" && Math.Abs(segs[1].Minutes - 10) < 0.01,
+                    "second segment uses rank-2 color and minutes");
+                Require(segs[2].ColorIndex == UsageRing.PaletteCount && segs[2].Name == "Other" && Math.Abs(segs[2].Minutes - 5) < 0.01,
+                    "sixth+ app rolls into Other bucket");
+                Require(chart.GetSlotSegments(9).Count == 0, "empty slot has no segments");
+            }
+            Console.WriteLine("PASS stacked bar chart per-app split and Other bucket");
         }
 
         private static double Total(IEnumerable<Visit> visits, AppIdentity app)
@@ -252,9 +289,14 @@ namespace DesktopTimeTracker
                 dashboard.Chart.SetHoveredIndex(11);
                 Require(dashboard.Chart.HoveredIndex == 11, "hover index updates on chart");
                 Require(dashboard.Chart.FormatSlotLabel(11) == "11:00 – 12:00", "hourly hover label formats slot range");
+                var slot11 = dashboard.Chart.GetSlotSegments(11);
+                Require(slot11.Count == 2 && Math.Abs(slot11.Sum(s => s.Minutes) - 48.0) < 0.01,
+                    "11:00 slot stacks two apps totaling 48 minutes");
+                Require(dashboard.Chart.GetSlotSegments(12).Count == 3,
+                    "12:00 slot stacks three apps");
                 Require(UsageChart.FormatSlotDuration(0) == "No activity", "empty slot formats as No activity");
                 Require(UsageChart.FormatSlotDuration(42) == "42 min", "active slot formats tracked duration");
-                Console.WriteLine("PASS collapsible app history panel and bar chart hover state");
+                Console.WriteLine("PASS collapsible app history panel, stacked bars, and bar chart hover state");
 
                 Pump(250);
                 using (Graphics display = dashboard.CreateGraphics())
